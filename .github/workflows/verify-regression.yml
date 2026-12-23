@@ -1,0 +1,44 @@
+name: Verify regression
+on:
+  push:
+    branches: [verify/unsigned-retry-after]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8
+        with:
+          ref: 10eca1ce6baf214f33dbb1e6c522c98db1a377c4
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-go@4dc6199c7b1a012772edbd06daecab0f50c9053c
+        with:
+          go-version: stable
+          cache: false
+      - name: Check revision and formatting
+        run: |
+          go version
+          git log -1 --format='%H %an <%ae> %cn <%ce>'
+          test "$(git rev-parse HEAD)" = "10eca1ce6baf214f33dbb1e6c522c98db1a377c4"
+          test "$(git rev-parse HEAD^)" = "884689b629453cb9d5d279663c70303ed98aa8cc"
+          test -z "$(gofmt -l retry.go retry_test.go)"
+      - name: Reproduce on the original code with the new test
+        run: |
+          git restore --source=HEAD^ -- retry.go
+          if go test -count=1 -v -run '^TestParseRetryAfterHeader$' . > "$RUNNER_TEMP/before.log" 2>&1; then
+            cat "$RUNNER_TEMP/before.log"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/before.log"
+          grep -F -- '--- FAIL: TestParseRetryAfterHeader' "$RUNNER_TEMP/before.log"
+          git restore -- retry.go
+          git diff --exit-code
+      - name: Verify the fix
+        run: |
+          go test -count=1 -v -run '^TestParseRetryAfterHeader$' .
+          go vet .
+      - name: Run the suite with the race detector
+        run: go test -race -count=1 ./...
